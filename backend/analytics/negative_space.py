@@ -20,11 +20,15 @@ def detect_negative_space(db: Session, benchmarks: dict) -> List[Dict[str, Any]]
             "asset_name": a.asset_name,
             "asset_type": a.asset_type,
             "criticality": a.criticality,
-            "telemetry_expected": a.telemetry_expected or 100,
-            "telemetry_received": a.telemetry_received or 0
+            "telemetry_expected": a.telemetry_expected if a.telemetry_expected is not None else 100,
+            "telemetry_received": a.telemetry_received if a.telemetry_received is not None else 0
         } for a in assets_query])
 
-        assets_df["coverage_pct"] = (assets_df["telemetry_received"] / assets_df["telemetry_expected"]) * 100.0
+        assets_df["coverage_pct"] = np.where(
+            assets_df["telemetry_expected"] > 0,
+            assets_df["telemetry_received"] / assets_df["telemetry_expected"].replace(0, np.nan) * 100.0,
+            np.nan,
+        )
 
         for cse_id, group in assets_df.groupby("cse_id"):
             # Severely degraded telemetry assets (< 30% coverage)

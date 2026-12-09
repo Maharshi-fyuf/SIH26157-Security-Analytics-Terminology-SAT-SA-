@@ -42,7 +42,7 @@ def run_local_anomaly_detection(db: Session, benchmarks: dict) -> List[Dict[str,
     X = np.where(np.isnan(X), medians, X)
     
     # Train local Isolation Forest (deterministic seed)
-    clf = IsolationForest(contamination=0.25, random_state=42, n_estimators=50)
+    clf = IsolationForest(contamination="auto", random_state=42, n_estimators=50)
     preds = clf.fit_predict(X)
     scores = clf.decision_function(X) # lower score = more anomalous
 
