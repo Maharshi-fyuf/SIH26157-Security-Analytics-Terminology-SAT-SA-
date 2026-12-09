@@ -362,6 +362,7 @@ def api_get_samples(db: Session = Depends(get_db)):
 def api_get_negative_space_matrix(db: Session = Depends(get_db)):
     cses = db.query(CSE).all()
     findings = db.query(Finding).filter(Finding.active.is_(True)).all()
+    telemetry_cse_ids = {row.cse_id for row in db.query(Telemetry.cse_id).distinct()}
 
     matrix = []
     for c in cses:
@@ -372,7 +373,7 @@ def api_get_negative_space_matrix(db: Session = Depends(get_db)):
         # 7 Dimensions:
         # 1. Critical Assets Telemetry
         has_tel_gap = "telemetry_gap" in rule_cats
-        state_tel = "Missing" if has_tel_gap else "Present"
+        state_tel = "Missing" if has_tel_gap else ("Present" if cid in telemetry_cse_ids else "Requires Validation")
 
         # 2. Alert Category Coverage
         has_cat_gap = "missing_alert_category" in rule_cats
