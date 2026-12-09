@@ -1,7 +1,10 @@
 import json
 import datetime
+import uuid
+import os
+import secrets
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File
+from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File, Header
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -19,6 +22,27 @@ import io
 
 router = APIRouter(prefix="/api")
 
+
+def require_supervisor(authorization: Optional[str] = Header(default=None)) -> str:
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Authentication required")
+    supervisor = os.getenv("SATSA_SUPERVISOR_TOKEN")
+    admin = os.getenv("SATSA_ADMIN_TOKEN")
+    if not supervisor or not admin:
+        raise HTTPException(status_code=503, detail="Mutation credentials are not configured")
+    token = authorization.removeprefix("Bearer ")
+    if secrets.compare_digest(token, admin):
+        return "Admin"
+    if secrets.compare_digest(token, supervisor):
+        return "Supervisor"
+    raise HTTPException(status_code=401, detail="Authentication required")
+
+
+def require_admin(actor: str = Depends(require_supervisor)) -> str:
+    if actor != "Admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+    return actor
+
 # Pydantic request models
 class StatusUpdateRequest(BaseModel):
     status: str
@@ -29,7 +53,7 @@ class RemediationCreateRequest(BaseModel):
     cse_id: str
     title: str
     owner: str = "CSE SOC Lead"
-    due_date: Optional[str] = "2026-10-30"
+    due_date: Optional[datetime.date] = None
     priority: str = "High"
     verification_metric: str
     notes: Optional[str] = None
@@ -41,7 +65,7 @@ class RemediationUpdateRequest(BaseModel):
 
 # 1. Dataset Generation & Analysis Triggers
 @router.post("/demo/generate")
-def api_generate_demo_dataset(db: Session = Depends(get_db)):
+def api_generate_demo_dataset(db: Session = Depends(get_db), actor: str = Depends(require_admin)):
     result = generate_synthetic_dataset(db)
     # Immediately execute analysis pipeline so the prototype is ready
     analysis_res = run_full_supervisory_analysis(db)
@@ -51,7 +75,7 @@ def api_generate_demo_dataset(db: Session = Depends(get_db)):
     }
 
 @router.post("/analytics/run")
-def api_run_supervisory_analysis(db: Session = Depends(get_db)):
+def api_run_supervisory_analysis(db: Session = Depends(get_db), actor: str = Depends(require_supervisor)):
     result = run_full_supervisory_analysis(db)
     return result
 
@@ -61,21 +85,21 @@ def api_get_dashboard(db: Session = Depends(get_db)):
     cses = db.query(CSE).all()
     total_alerts = db.query(Alert).count()
     total_cases = db.query(Case).count()
-    findings = db.query(Finding).all()
+    findings = db.query(Finding).filter(Finding.active.is_(True)).all()
 
     # Dynamic metrics
     total_signals = len(findings)
     high_priority_findings = len([f for f in findings if f.severity in ["Critical", "High"]])
     blind_spots = len([f for f in findings if f.finding_type == "Negative Space"])
-    entities_requiring_review = len([c for c in cses if c.attention_score >= 50.0])
+    entities_requiring_review = len([c for c in cses if c.attention_score is not None and c.attention_score >= 50.0])
     open_remediations = db.query(RemediationAction).filter(RemediationAction.status.in_(["Open", "In Progress"])).count()
 
     # Attention score distribution
     attention_distribution = [
-        {"name": "0-30 (Normal)", "count": len([c for c in cses if c.attention_score < 31])},
-        {"name": "31-60 (Review Rec.)", "count": len([c for c in cses if 31 <= c.attention_score <= 60])},
-        {"name": "61-80 (Elevated)", "count": len([c for c in cses if 61 <= c.attention_score <= 80])},
-        {"name": "81-100 (High Priority)", "count": len([c for c in cses if c.attention_score > 80])},
+        {"name": "0-29 (Normal)", "count": len([c for c in cses if c.attention_score is not None and c.attention_score < 30])},
+        {"name": "30-49 (Review Rec.)", "count": len([c for c in cses if c.attention_score is not None and 30 <= c.attention_score < 50])},
+        {"name": "50-69 (Elevated)", "count": len([c for c in cses if c.attention_score is not None and 50 <= c.attention_score < 70])},
+        {"name": "70-100 (High Priority)", "count": len([c for c in cses if c.attention_score is not None and c.attention_score >= 70])},
     ]
 
     # Findings by Category
@@ -126,7 +150,7 @@ def api_get_cses(db: Session = Depends(get_db)):
     cses = db.query(CSE).order_by(CSE.attention_score.desc()).all()
     results = []
     for c in cses:
-        f_count = db.query(Finding).filter(Finding.cse_id == c.cse_id).count()
+        f_count = db.query(Finding).filter(Finding.cse_id == c.cse_id, Finding.active.is_(True)).count()
         results.append({
             "cse_id": c.cse_id,
             "cse_name": c.cse_name,
@@ -150,7 +174,7 @@ def api_get_cse_profile(cse_id: str, db: Session = Depends(get_db)):
     global_medians = benchmarks.get("global_medians", {})
 
     assets = db.query(Asset).filter(Asset.cse_id == cse_id).all()
-    findings = db.query(Finding).filter(Finding.cse_id == cse_id).all()
+    findings = db.query(Finding).filter(Finding.cse_id == cse_id, Finding.active.is_(True)).all()
     remediations = db.query(RemediationAction).filter(RemediationAction.cse_id == cse_id).all()
 
     # Alerts breakdown by category
@@ -211,7 +235,7 @@ def api_get_findings(
     status: Optional[str] = None,
     db: Session = Depends(get_db)
 ):
-    q = db.query(Finding)
+    q = db.query(Finding).filter(Finding.active.is_(True))
     if cse_id:
         q = q.filter(Finding.cse_id == cse_id)
     if severity:
@@ -248,7 +272,7 @@ def api_get_finding_detail(finding_id: str, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Finding not found")
 
     # Fetch related findings for same CSE
-    related = db.query(Finding).filter(Finding.cse_id == f.cse_id, Finding.finding_id != f.finding_id).limit(4).all()
+    related = db.query(Finding).filter(Finding.cse_id == f.cse_id, Finding.finding_id != f.finding_id, Finding.active.is_(True)).limit(4).all()
 
     # Fetch benchmarks for contextual baseline
     benchmarks = calculate_peer_benchmarks(db)
@@ -280,7 +304,9 @@ def api_get_finding_detail(finding_id: str, db: Session = Depends(get_db)):
     }
 
 @router.patch("/findings/{finding_id}/status")
-def api_update_finding_status(finding_id: str, req: StatusUpdateRequest, db: Session = Depends(get_db)):
+def api_update_finding_status(finding_id: str, req: StatusUpdateRequest, db: Session = Depends(get_db), actor: str = Depends(require_supervisor)):
+    if req.status not in {"New", "Under Review", "Confirmed", "Dismissed", "Requires CSE Clarification"}:
+        raise HTTPException(status_code=422, detail="Invalid finding status")
     f = db.query(Finding).filter(Finding.finding_id == finding_id).first()
     if not f:
         raise HTTPException(status_code=404, detail="Finding not found")
@@ -292,7 +318,7 @@ def api_update_finding_status(finding_id: str, req: StatusUpdateRequest, db: Ses
 
     # Audit log
     audit = AuditLog(
-        user="Supervisor",
+        user=actor,
         action="Finding Status Changed",
         details=f"Finding {finding_id} ({f.cse_id}) changed from '{old_status}' to '{req.status}'. Notes: {req.supervisor_notes or 'None'}"
     )
@@ -304,7 +330,7 @@ def api_update_finding_status(finding_id: str, req: StatusUpdateRequest, db: Ses
 # 5. Prioritized Review Queue
 @router.get("/review-queue")
 def api_get_review_queue(db: Session = Depends(get_db)):
-    findings = db.query(Finding).order_by(Finding.risk_score.desc(), Finding.confidence.desc()).all()
+    findings = db.query(Finding).filter(Finding.active.is_(True)).order_by(Finding.risk_score.desc(), Finding.confidence.desc()).all()
     results = []
     for f in findings:
         ev = json.loads(f.evidence_json) if f.evidence_json else []
@@ -335,41 +361,41 @@ def api_get_samples(db: Session = Depends(get_db)):
 @router.get("/negative-space")
 def api_get_negative_space_matrix(db: Session = Depends(get_db)):
     cses = db.query(CSE).all()
-    findings = db.query(Finding).all()
+    findings = db.query(Finding).filter(Finding.active.is_(True)).all()
 
     matrix = []
     for c in cses:
         cid = c.cse_id
         c_findings = [f for f in findings if f.cse_id == cid]
-        rule_cats = [f.finding_id for f in c_findings]
+        rule_cats = {f.rule_category for f in c_findings if f.active}
 
         # 7 Dimensions:
         # 1. Critical Assets Telemetry
-        has_tel_gap = any("TEL" in r for r in rule_cats)
-        state_tel = "Missing" if (cid == "CSE-07" or has_tel_gap) else ("Partial" if cid == "CSE-05" else "Present")
+        has_tel_gap = "telemetry_gap" in rule_cats
+        state_tel = "Missing" if has_tel_gap else "Present"
 
         # 2. Alert Category Coverage
-        has_cat_gap = any("CAT" in r for r in rule_cats)
+        has_cat_gap = "missing_alert_category" in rule_cats
         state_cat = "Missing" if has_cat_gap else "Present"
 
         # 3. Investigation Depth
-        has_weak = any("WEAK" in r or "TMPL" in r for r in rule_cats)
+        has_weak = bool({"weak_investigations", "repetitive_investigation_notes"} & rule_cats)
         state_inv = "Requires Validation" if has_weak else "Present"
 
         # 4. Escalation Rigor
-        has_esc_gap = any("ESC" in r for r in rule_cats)
+        has_esc_gap = "unescalated_critical" in rule_cats
         state_esc = "Missing" if has_esc_gap else "Present"
 
         # 5. Root Cause Remediation
-        has_recur = any("RECUR" in r for r in rule_cats)
+        has_recur = "repeated_alerts_no_remediation" in rule_cats
         state_rem = "Missing" if has_recur else "Present"
 
         # 6. Overall Monitoring Activity
-        has_low_act = any("LOWACT" in r for r in rule_cats)
+        has_low_act = "unusually_low_activity" in rule_cats
         state_act = "Requires Validation" if has_low_act else "Present"
 
         # 7. Operational Integrity
-        has_gaming = any("METRIC" in r for r in rule_cats)
+        has_gaming = "metric_gaming" in rule_cats
         state_ops = "Requires Validation" if has_gaming else "Present"
 
         matrix.append({
@@ -418,15 +444,19 @@ def api_get_remediations(cse_id: Optional[str] = None, status: Optional[str] = N
     } for a in actions]
 
 @router.post("/remediations")
-def api_create_remediation(req: RemediationCreateRequest, db: Session = Depends(get_db)):
-    act_id = f"ACT-MANUAL-{int(datetime.datetime.utcnow().timestamp())}"
+def api_create_remediation(req: RemediationCreateRequest, db: Session = Depends(get_db), actor: str = Depends(require_supervisor)):
+    if db.get(CSE, req.cse_id) is None:
+        raise HTTPException(status_code=404, detail="CSE not found")
+    if req.finding_id and db.get(Finding, req.finding_id) is None:
+        raise HTTPException(status_code=404, detail="Finding not found")
+    act_id = f"ACT-MANUAL-{uuid.uuid4().hex}"
     action = RemediationAction(
         action_id=act_id,
         finding_id=req.finding_id,
         cse_id=req.cse_id,
         title=req.title,
         owner=req.owner,
-        due_date=req.due_date,
+        due_date=(req.due_date or datetime.date.today() + datetime.timedelta(days={"Critical": 7, "High": 14, "Medium": 30, "Low": 60}.get(req.priority, 14))).isoformat(),
         priority=req.priority,
         status="Open",
         verification_metric=req.verification_metric,
@@ -434,7 +464,7 @@ def api_create_remediation(req: RemediationCreateRequest, db: Session = Depends(
     )
     db.add(action)
     db.add(AuditLog(
-        user="Supervisor",
+        user=actor,
         action="Remediation Created",
         details=f"Created remediation '{req.title}' for {req.cse_id}"
     ))
@@ -442,7 +472,9 @@ def api_create_remediation(req: RemediationCreateRequest, db: Session = Depends(
     return {"status": "success", "action_id": act_id}
 
 @router.patch("/remediations/{action_id}")
-def api_update_remediation(action_id: str, req: RemediationUpdateRequest, db: Session = Depends(get_db)):
+def api_update_remediation(action_id: str, req: RemediationUpdateRequest, db: Session = Depends(get_db), actor: str = Depends(require_supervisor)):
+    if req.status is not None and req.status not in {"Open", "In Progress", "Completed", "Verification Pending", "Closed"}:
+        raise HTTPException(status_code=422, detail="Invalid remediation status")
     action = db.query(RemediationAction).filter(RemediationAction.action_id == action_id).first()
     if not action:
         raise HTTPException(status_code=404, detail="Remediation action not found")
@@ -451,11 +483,11 @@ def api_update_remediation(action_id: str, req: RemediationUpdateRequest, db: Se
         action.status = req.status
     if req.owner:
         action.owner = req.owner
-    if req.notes:
+    if req.notes is not None:
         action.notes = req.notes
 
     db.add(AuditLog(
-        user="Supervisor",
+        user=actor,
         action="Remediation Updated",
         details=f"Updated action {action_id} to status '{action.status}'"
     ))
@@ -471,42 +503,69 @@ def api_get_validation(db: Session = Depends(get_db)):
 @router.get("/reports/executive", response_class=HTMLResponse)
 def api_get_executive_report(db: Session = Depends(get_db)):
     html = generate_executive_report_html(db)
-    db.add(AuditLog(user="Supervisor", action="Report Generated", details="Executive Supervisory Report Generated"))
+    db.add(AuditLog(user="Anonymous", action="Report Generated", details="Executive Supervisory Report Generated"))
     db.commit()
     return html
 
 @router.get("/reports/cse/{cse_id}", response_class=HTMLResponse)
 def api_get_cse_dossier_report(cse_id: str, db: Session = Depends(get_db)):
+    if db.get(CSE, cse_id) is None:
+        raise HTTPException(status_code=404, detail="CSE not found")
     html = generate_cse_report_html(db, cse_id)
-    db.add(AuditLog(user="Supervisor", action="Report Generated", details=f"CSE Dossier Generated for {cse_id}"))
+    db.add(AuditLog(user="Anonymous", action="Report Generated", details=f"CSE Dossier Generated for {cse_id}"))
     db.commit()
     return html
 
 # 12. Ingestion & File Upload
 @router.post("/upload")
-async def api_upload_data(file: UploadFile = File(...), db: Session = Depends(get_db)):
-    contents = await file.read()
-    filename = file.filename.lower()
-    
+async def api_upload_data(file: UploadFile = File(...), db: Session = Depends(get_db), actor: str = Depends(require_supervisor)):
+    limit = int(os.getenv("SATSA_UPLOAD_MAX_BYTES", str(25 * 1024 * 1024)))
+    contents = await file.read(limit + 1)
+    if len(contents) > limit:
+        raise HTTPException(status_code=413, detail="Upload exceeds size limit")
+    filename = (file.filename or "").lower()
+    if not filename.endswith((".csv", ".json")):
+        raise HTTPException(status_code=400, detail="Only CSV and JSON files are supported")
     try:
         if filename.endswith(".csv"):
             df = pd.read_csv(io.BytesIO(contents))
-        elif filename.endswith(".json"):
-            df = pd.read_json(io.BytesIO(contents))
         else:
-            raise HTTPException(status_code=400, detail="Only CSV and JSON files are supported.")
-        
+            df = pd.read_json(io.BytesIO(contents))
+    except (ValueError, UnicodeError, pd.errors.ParserError, pd.errors.EmptyDataError):
+        raise HTTPException(status_code=400, detail="File could not be parsed")
+
+    try:
         validation = validate_alert_records(df)
         if not validation.get("valid"):
-            return {"status": "validation_error", "details": validation.get("error")}
-
-        # Save audit record
+            raise HTTPException(status_code=422, detail=validation["error"])
+        if df["alert_id"].astype(str).str.len().gt(50).any():
+            raise HTTPException(status_code=422, detail="alert_id exceeds 50 characters")
+        incoming_ids = df["alert_id"].astype(str).tolist()
+        if db.query(Alert.alert_id).filter(Alert.alert_id.in_(incoming_ids)).first():
+            raise HTTPException(status_code=409, detail="alert_id already exists")
+        parsed_dates = pd.to_datetime(df["timestamp"], errors="coerce", utc=True)
+        if parsed_dates.isna().any():
+            raise HTTPException(status_code=422, detail="Invalid timestamp")
+        for row in df.to_dict(orient="records"):
+            cid, aid = str(row["cse_id"]), str(row["asset_id"])
+            if db.get(CSE, cid) is None:
+                db.add(CSE(cse_id=cid, cse_name=cid, sector="Unspecified", criticality="Unspecified", reporting_period="Imported"))
+                db.flush()
+            if db.get(Asset, aid) is None:
+                db.add(Asset(asset_id=aid, cse_id=cid, asset_name=aid, asset_type="Unspecified", criticality="Unspecified"))
+                db.flush()
+            elif db.get(Asset, aid).cse_id != cid:
+                raise HTTPException(status_code=409, detail="Asset belongs to another entity")
+            db.add(Alert(alert_id=str(row["alert_id"]), cse_id=cid, asset_id=aid,
+                         timestamp=pd.Timestamp(row["timestamp"]).to_pydatetime(), severity=row["severity"],
+                         category=str(row["category"]), source=str(row["source"])))
+        db.flush()
         db.add(AuditLog(
-            user="Supervisor (Uploader)",
+            user=actor,
             action="Dataset Uploaded",
-            details=f"Uploaded file '{file.filename}' with {len(df)} records. Ingestion validated."
+            details=f"Uploaded {len(df)} alert records."
         ))
-        db.commit()
+        run_full_supervisory_analysis(db)
 
         return {
             "status": "success",
@@ -515,8 +574,9 @@ async def api_upload_data(file: UploadFile = File(...), db: Session = Depends(ge
             "entities_found": validation.get("entities_found"),
             "categories_found": validation.get("categories_found")
         }
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=f"File processing error: {str(e)}")
+    except HTTPException:
+        db.rollback()
+        raise
 
 # 13. Audit Log
 @router.get("/audit-logs")

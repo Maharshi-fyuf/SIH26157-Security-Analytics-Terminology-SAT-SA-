@@ -6,7 +6,7 @@ from sqlalchemy.orm import declarative_base, sessionmaker
 DATABASE_URL = os.getenv("DATABASE_URL")
 if not DATABASE_URL:
     if os.getenv("VERCEL"):
-        DATABASE_URL = "sqlite:////tmp/sat_sa.db"
+        raise RuntimeError("DATABASE_URL must point to persistent storage on Vercel")
     else:
         DATABASE_URL = "sqlite:///./sat_sa.db"
 elif DATABASE_URL.startswith("postgres://"):

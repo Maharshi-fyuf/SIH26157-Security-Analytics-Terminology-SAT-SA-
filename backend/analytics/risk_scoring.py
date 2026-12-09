@@ -39,9 +39,9 @@ def calculate_supervisory_attention_scores(db: Session, benchmarks: dict, findin
         crit_dur = m.get("crit_median_dur", 50.0)
         peer_crit_dur = global_medians.get("crit_median_dur", 48.0)
         
-        if crit_dur < 12.0:
+        if crit_dur is not None and crit_dur < 12.0:
             score_investigation += 12.0
-        elif crit_dur < 20.0:
+        elif crit_dur is not None and crit_dur < 20.0:
             score_investigation += 7.0
 
         if "weak_investigations" in rule_categories:
@@ -54,11 +54,11 @@ def calculate_supervisory_attention_scores(db: Session, benchmarks: dict, findin
         # Factors: critical escalation rate < 40%, unescalated critical finding
         score_escalation = 0.0
         crit_esc = m.get("crit_esc_rate", 85.0)
-        if crit_esc < 25.0:
+        if crit_esc is not None and crit_esc < 25.0:
             score_escalation += 16.0
-        elif crit_esc < 50.0:
+        elif crit_esc is not None and crit_esc < 50.0:
             score_escalation += 10.0
-        elif crit_esc < 70.0:
+        elif crit_esc is not None and crit_esc < 70.0:
             score_escalation += 5.0
 
         if "unescalated_critical" in rule_categories:
@@ -71,9 +71,9 @@ def calculate_supervisory_attention_scores(db: Session, benchmarks: dict, findin
         tel_cov = m.get("telemetry_coverage", 95.0)
         if "telemetry_gap" in rule_categories:
             score_coverage += 10.0
-        if tel_cov < 75.0:
+        if tel_cov is not None and tel_cov < 75.0:
             score_coverage += 5.0
-        elif tel_cov < 85.0:
+        elif tel_cov is not None and tel_cov < 85.0:
             score_coverage += 3.0
         score_coverage = min(15.0, score_coverage)
 
@@ -143,5 +143,4 @@ def calculate_supervisory_attention_scores(db: Session, benchmarks: dict, findin
             cse_db.attention_score = total_score
             cse_db.review_status = category_label
 
-    db.commit()
     return results

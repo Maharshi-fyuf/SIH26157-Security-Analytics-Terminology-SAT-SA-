@@ -130,7 +130,7 @@ Includes a dynamic validation module benchmarking the supervisory engine against
 - **Database:** Local SQLite (`sat_sa.db`, seamless drop-in transition to PostgreSQL)
 - **Frontend:** React 18, Vite, Lucide React icons, Custom Vanilla CSS Design System
 - **Reporting:** Embedded HTML / Printable Dossiers with official disclaimers
-- **Strictly 100% Offline:** Zero external network calls, zero CDN links, zero OpenAI/cloud API dependencies.
+- **Local analysis:** The analytical engine runs without external model or cloud API calls. Hosted deployments and dependency installation use network services.
 
 ---
 
@@ -144,8 +144,8 @@ Includes a dynamic validation module benchmarking the supervisory engine against
 
 1. **Clone the repository:**
    ```bash
-   git clone https://github.com/nciipc-sih/sat-sa.git
-   cd sat-sa
+   git clone https://github.com/Maharshi-fyuf/SIH26157-Security-Analytics-Terminology-SAT-SA-.git
+   cd SIH26157-Security-Analytics-Terminology-SAT-SA-
    ```
 
 2. **Install Python Backend Dependencies:**
@@ -160,7 +160,6 @@ Includes a dynamic validation module benchmarking the supervisory engine against
    cd ..
    ```
 
-<<<<<<< HEAD
 4. **Launch both servers together (recommended):**
    ```bash
    npm install
@@ -171,18 +170,11 @@ Includes a dynamic validation module benchmarking the supervisory engine against
    Alternatively, run them in two separate terminals:
 
    **Terminal 1 — Backend:**
-=======
-4. **Launch the FastAPI Backend:**
->>>>>>> 584f86a5a08d6aa3db9f3ba3b386a17085f0be83
    ```bash
    python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
    ```
 
-<<<<<<< HEAD
    **Terminal 2 — Frontend:**
-=======
-5. **Launch the Vite Frontend:**
->>>>>>> 584f86a5a08d6aa3db9f3ba3b386a17085f0be83
    ```bash
    cd frontend
    npm run dev
@@ -214,7 +206,7 @@ Follow this scripted flow for a high-impact hackathon presentation:
 | **7** | Click finding **"Critical alerts closed unusually quickly"** | *"Drill down into the Finding Detail Modal. Show the explainability matrix, the raw evidence table, and the lifecycle timeline flowchart. Click 'Confirm Finding' to save to SQLite."* |
 | **8** | Navigate to **"Negative Space Heatmap"** | *"Show what SHOULD exist but is absent. Notice the rose and purple blind spots on critical telemetry and omitted threat categories."* |
 | **9** | Navigate to **"Recommended Samples"** | *"Supervisors don't read 17,000 alerts. Our sample engine selects representative alerts with transparent checkmark rationales ('Why this alert was selected')."* |
-| **10** | Navigate to **"Analytics Validation"** | *"Demonstrate empirical evaluation: Precision (100%), Recall (75%), F1 Score (0.86) calculated dynamically against synthetic ground truth."* |
+| **10** | Navigate to **"Analytics Validation"** | *"Review metrics against planted synthetic controls. This demonstration does not measure real-world detection accuracy. The displayed scores depend on the current dataset and rules."* |
 | **11** | Open **"Supervisory Reports"** | *"Generate the Executive Supervisory Assessment Report and CSE Audit Dossier with official NCIIPC headers and non-compliance disclaimers."* |
 
 ---
@@ -291,7 +283,9 @@ sat-sa/
 
 ## 9. Limitations & Future Roadmap
 
-1. **Production Database:** Prototype utilizes local SQLite with WAL mode for zero-configuration laptop demos. In production, configure `DATABASE_URL=postgresql://user:pass@host/sat_sa_db`.
+1. **Database:** Local operation uses SQLite. Hosted deployments require persistent storage through `DATABASE_URL`, such as PostgreSQL. Vercel startup requires this setting.
+2. **Mutating API credentials:** Configure distinct `SATSA_ADMIN_TOKEN` and `SATSA_SUPERVISOR_TOKEN` values through the deployment environment. The admin token permits demo database reset. Either token permits analysis, upload, finding review, and remediation changes. The frontend requests a token on the first live change and keeps it for the browser session.
+3. **Upload and CORS limits:** `SATSA_UPLOAD_MAX_BYTES` defaults to 25 MiB. `SATSA_CORS_ORIGINS` accepts a comma-separated list and defaults to the two local Vite origins.
 2. **Automated CSE Connector:** Current ingestion uses batch CSV/JSON upload. Future enhancements include cryptographically signed submission bundles via SFTP or air-gapped diode.
 3. **Federated Threat Intelligence:** Integrating local STIX/TAXII indicator feeds without external internet connectivity.
 

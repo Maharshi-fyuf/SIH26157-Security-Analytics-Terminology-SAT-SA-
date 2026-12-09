@@ -11,35 +11,15 @@ def compute_validation_metrics(db: Session) -> Dict[str, Any]:
     ground_truths = db.query(GroundTruth).all()
     findings = db.query(Finding).all()
 
-    if not ground_truths or not findings:
+    if not ground_truths:
         return {
-            "overall": {"precision": 0.0, "recall": 0.0, "f1_score": 0.0, "tp": 0, "fp": 0, "fn": 0, "tn": 0},
+            "overall": None,
             "by_category": {},
-            "evaluations": []
+            "evaluations": [],
+            "note": "No ground truth is available. Accuracy is not applicable."
         }
 
-    # Map findings by (cse_id, rule_category) or heuristic match
-    finding_keys = set()
-    for f in findings:
-        # Extract rule category from finding_id or description
-        fid = f.finding_id
-        cid = f.cse_id
-        if "FAST" in fid:
-            finding_keys.add((cid, "fast_closure_critical"))
-        elif "ESC" in fid:
-            finding_keys.add((cid, "unescalated_critical"))
-        elif "WEAK" in fid:
-            finding_keys.add((cid, "weak_investigations"))
-        elif "TMPL" in fid:
-            finding_keys.add((cid, "repetitive_investigation_notes"))
-        elif "RECUR" in fid:
-            finding_keys.add((cid, "repeated_alerts_no_remediation"))
-        elif "TEL" in fid:
-            finding_keys.add((cid, "telemetry_gap"))
-        elif "CAT" in fid:
-            finding_keys.add((cid, "missing_alert_category"))
-        elif "LOWACT" in fid:
-            finding_keys.add((cid, "unusually_low_activity"))
+    finding_keys = {(f.cse_id, f.rule_category) for f in findings if f.active}
 
     evaluations = []
     tp = 0
@@ -59,7 +39,7 @@ def compute_validation_metrics(db: Session) -> Dict[str, Any]:
         # Match finding object if detected
         matched_finding = None
         for f in findings:
-            if f.cse_id == gt.cse_id and (gt.rule_category in f.finding_id.lower() or gt.rule_category in str(f.description).lower()):
+            if f.active and f.cse_id == gt.cse_id and f.rule_category == gt.rule_category:
                 matched_finding = f
                 break
 

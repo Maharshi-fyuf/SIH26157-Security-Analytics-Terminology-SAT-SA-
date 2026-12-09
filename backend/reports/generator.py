@@ -1,5 +1,6 @@
 import json
 import datetime
+from html import escape
 from sqlalchemy.orm import Session
 from ..database.models import CSE, Finding, Alert, Case, Telemetry, RemediationAction
 
@@ -10,21 +11,30 @@ The findings and metrics herein represent statistical, operational, and heuristi
 They do NOT constitute a definitive finding of non-compliance, breach, or compromise. The human supervisor remains the final decision-maker.
 """
 
+
+class _SafeReportRow:
+    def __init__(self, row):
+        self.row = row
+
+    def __getattr__(self, name):
+        value = getattr(self.row, name)
+        return escape(value, quote=True) if isinstance(value, str) and not name.endswith("_json") else value
+
 def generate_executive_report_html(db: Session) -> str:
-    cses = db.query(CSE).order_by(CSE.attention_score.desc()).all()
-    findings = db.query(Finding).all()
-    remediations = db.query(RemediationAction).all()
+    cses = [_SafeReportRow(c) for c in db.query(CSE).order_by(CSE.attention_score.desc()).all()]
+    findings = [_SafeReportRow(f) for f in db.query(Finding).filter(Finding.active.is_(True)).all()]
+    remediations = [_SafeReportRow(a) for a in db.query(RemediationAction).all()]
     
     total_alerts = db.query(Alert).count()
     total_cases = db.query(Case).count()
     total_findings = len(findings)
     high_findings = len([f for f in findings if f.severity in ["Critical", "High"]])
     neg_space_count = len([f for f in findings if f.finding_type == "Negative Space"])
-    action_required_cses = len([c for c in cses if c.attention_score >= 50.0])
+    action_required_cses = len([c for c in cses if c.attention_score is not None and c.attention_score >= 50.0])
 
     top_entities_rows = ""
     for c in cses[:6]:
-        status_color = "#e11d48" if c.attention_score >= 70 else ("#f59e0b" if c.attention_score >= 50 else "#10b981")
+        status_color = "#e11d48" if (c.attention_score or 0) >= 70 else ("#f59e0b" if (c.attention_score or 0) >= 50 else "#10b981")
         top_entities_rows += f"""
         <tr>
             <td style="padding: 10px; border-bottom: 1px solid #334155; font-weight: bold;">{c.cse_id}</td>
@@ -44,7 +54,7 @@ def generate_executive_report_html(db: Session) -> str:
     for f in findings[:8]:
         sev_color = "#e11d48" if f.severity == "Critical" else ("#f59e0b" if f.severity == "High" else "#38bdf8")
         rec_actions = json.loads(f.recommended_actions_json) if f.recommended_actions_json else []
-        actions_list = "".join([f"<li style='margin-bottom: 4px;'>{act}</li>" for act in rec_actions[:2]])
+        actions_list = "".join([f"<li style='margin-bottom: 4px;'>{escape(str(act))}</li>" for act in rec_actions[:2]])
         
         major_findings_html += f"""
         <div style="background: #1e293b; border-left: 4px solid {sev_color}; padding: 15px; margin-bottom: 14px; border-radius: 0 6px 6px 0;">
@@ -233,8 +243,9 @@ def generate_cse_report_html(db: Session, cse_id: str) -> str:
     if not cse:
         return "<h1>CSE Not Found</h1>"
 
-    findings = db.query(Finding).filter(Finding.cse_id == cse_id).all()
-    remediations = db.query(RemediationAction).filter(RemediationAction.cse_id == cse_id).all()
+    cse = _SafeReportRow(cse)
+    findings = [_SafeReportRow(f) for f in db.query(Finding).filter(Finding.cse_id == cse_id, Finding.active.is_(True)).all()]
+    remediations = [_SafeReportRow(a) for a in db.query(RemediationAction).filter(RemediationAction.cse_id == cse_id).all()]
     alerts_count = db.query(Alert).filter(Alert.cse_id == cse_id).count()
     cases_count = db.query(Case).filter(Case.cse_id == cse_id).count()
     crit_alerts = db.query(Alert).filter(Alert.cse_id == cse_id, Alert.severity == "Critical").all()
@@ -248,17 +259,17 @@ def generate_cse_report_html(db: Session, cse_id: str) -> str:
         evidence = json.loads(f.evidence_json) if f.evidence_json else []
         metrics = json.loads(f.metrics_json) if f.metrics_json else {}
 
-        actions_html = "".join([f"<li>{a}</li>" for a in rec_actions])
+        actions_html = "".join([f"<li>{escape(str(a))}</li>" for a in rec_actions])
         
         evidence_preview = ""
         if evidence and isinstance(evidence, list):
             sample = evidence[:5]
             if isinstance(sample[0], dict):
                 cols = list(sample[0].keys())[:4]
-                header_th = "".join([f"<th style='padding: 6px; font-size: 0.75em; border: 1px solid #334155;'>{col}</th>" for col in cols])
+                header_th = "".join([f"<th style='padding: 6px; font-size: 0.75em; border: 1px solid #334155;'>{escape(str(col))}</th>" for col in cols])
                 rows_td = ""
                 for row in sample:
-                    cells = "".join([f"<td style='padding: 6px; font-size: 0.75em; border: 1px solid #334155;'>{str(row.get(col, ''))}</td>" for col in cols])
+                    cells = "".join([f"<td style='padding: 6px; font-size: 0.75em; border: 1px solid #334155;'>{escape(str(row.get(col, '')))}</td>" for col in cols])
                     rows_td += f"<tr>{cells}</tr>"
                 evidence_preview = f"<table style='margin-top: 10px; width: 100%; border: 1px solid #334155;'><thead><tr>{header_th}</tr></thead><tbody>{rows_td}</tbody></table>"
 
@@ -357,7 +368,7 @@ def generate_cse_report_html(db: Session, cse_id: str) -> str:
             <div style="color: #94a3b8; font-size: 0.9em;">Sector: {cse.sector} | Criticality: {cse.criticality} | Period: {cse.reporting_period}</div>
         </div>
         <div style="text-align: right;">
-            <div style="font-size: 2.2em; font-weight: bold; color: {'#e11d48' if cse.attention_score >= 70 else '#f59e0b'};">{cse.attention_score} <span style="font-size: 0.5em; color: #94a3b8;">/ 100</span></div>
+            <div style="font-size: 2.2em; font-weight: bold; color: {'#e11d48' if (cse.attention_score or 0) >= 70 else '#f59e0b'};">{cse.attention_score if cse.attention_score is not None else 'N/A'} <span style="font-size: 0.5em; color: #94a3b8;">/ 100</span></div>
             <div style="font-size: 0.85em; color: #94a3b8;">Supervisory Attention Score</div>
         </div>
     </div>

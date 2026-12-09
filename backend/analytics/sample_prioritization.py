@@ -12,6 +12,8 @@ def prioritize_recommended_samples(db: Session, benchmarks: dict) -> List[Dict[s
 
     # Query alerts focusing on Critical and High severity
     alerts = db.query(Alert).filter(Alert.severity.in_(["Critical", "High"])).order_by(Alert.timestamp.desc()).all()
+    cases_by_id = {case.case_id: case for case in db.query(Case).all()}
+    assets_by_id = {asset.asset_id: asset for asset in db.query(Asset).all()}
     
     # Pre-calculate asset recurrence counts
     asset_counts = {}
@@ -50,7 +52,7 @@ def prioritize_recommended_samples(db: Session, benchmarks: dict) -> List[Dict[s
             score += 20
 
         # Check case details
-        case = db.query(Case).filter(Case.case_id == a.case_id).first() if a.case_id else None
+        case = cases_by_id.get(a.case_id) if a.case_id else None
         if case:
             if (case.evidence_count or 0) == 0:
                 reasons.append("Zero forensic evidence artifacts attached to investigation")
@@ -63,7 +65,7 @@ def prioritize_recommended_samples(db: Session, benchmarks: dict) -> List[Dict[s
                 score += 10
 
         # Asset criticality
-        asset = db.query(Asset).filter(Asset.asset_id == a.asset_id).first()
+        asset = assets_by_id.get(a.asset_id)
         if asset and asset.criticality == "Critical":
             reasons.append(f"Originates from Critical Tier-1 infrastructure asset ({asset.asset_name})")
             score += 15
