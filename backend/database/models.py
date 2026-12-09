@@ -113,6 +113,8 @@ class Finding(Base):
     finding_id = Column(String(50), primary_key=True, index=True)
     cse_id = Column(String(50), ForeignKey("cses.cse_id"), nullable=False, index=True)
     finding_type = Column(String(50), nullable=False, index=True) # Execution Gap, Negative Space, Anomaly, Metric Gaming
+    rule_category = Column(String(50), nullable=True, index=True)
+    active = Column(Boolean, nullable=False, default=True)
     severity = Column(String(20), nullable=False, index=True)     # Critical, High, Medium, Low
     confidence = Column(Float, default=0.90)                      # 0.0 to 1.0
     title = Column(String(255), nullable=False)

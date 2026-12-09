@@ -1,44 +1,31 @@
 import os
+from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from .database import init_db, SessionLocal, CSE
+from .database import init_db
 from .api.routes import router
-from .data.generator import generate_synthetic_dataset
-from .analytics.pipeline import run_full_supervisory_analysis
-import time
-import logging
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    init_db()
+    yield
 
 app = FastAPI(
     title="NCIIPC SAT-SA: Supervisory Analytics Tool for SOC Assessment",
     description="Supervisory analytics platform for evaluating periodic SOC submissions from Critical Sector Entities (CSEs).",
-    version="1.0.0"
+    version="1.0.0",
+    lifespan=lifespan,
 )
 
 # Enable CORS for local Vite frontend dev server
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=[origin.strip() for origin in os.getenv("SATSA_CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",") if origin.strip()],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PATCH"],
+    allow_headers=["Authorization", "Content-Type"],
 )
-
-# Initialize database tables on startup
-@app.on_event("startup")
-def on_startup():
-    init_db()
-    if os.getenv("VERCEL"):
-        db = SessionLocal()
-        try:
-            if db.query(CSE).first() is None:
-                logging.warning("Cold start on Vercel: DB is empty. Generating synthetic dataset...")
-                start_time = time.time()
-                generate_synthetic_dataset(db)
-                run_full_supervisory_analysis(db)
-                duration = time.time() - start_time
-                logging.warning(f"Synthetic dataset generation and analysis took {duration:.2f} seconds.")
-        finally:
-            db.close()
 
 # Mount API routes
 app.include_router(router)

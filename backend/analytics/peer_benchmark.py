@@ -14,9 +14,6 @@ def calculate_peer_benchmarks(db: Session) -> dict:
         Alert.duration_minutes, Alert.escalated, Alert.asset_id
     ).all()
     
-    if not alerts_query:
-        return {}
-
     alerts_df = pd.DataFrame([{
         "alert_id": a.alert_id,
         "cse_id": a.cse_id,
@@ -25,7 +22,7 @@ def calculate_peer_benchmarks(db: Session) -> dict:
         "duration_minutes": a.duration_minutes or 0.0,
         "escalated": bool(a.escalated),
         "asset_id": a.asset_id
-    } for a in alerts_query])
+    } for a in alerts_query], columns=["alert_id", "cse_id", "severity", "category", "duration_minutes", "escalated", "asset_id"])
 
     cases_query = db.query(
         Case.case_id, Case.cse_id, Case.evidence_count,
@@ -48,6 +45,8 @@ def calculate_peer_benchmarks(db: Session) -> dict:
     } for t in telemetry_query]) if telemetry_query else pd.DataFrame(columns=["cse_id", "coverage"])
 
     cses = db.query(CSE).all()
+    if not cses:
+        return {}
     entity_metrics = {}
 
     for cse in cses:
@@ -58,8 +57,8 @@ def calculate_peer_benchmarks(db: Session) -> dict:
 
         # Critical alert metrics
         crit_alerts = ent_alerts[ent_alerts["severity"] == "Critical"]
-        crit_median_dur = float(crit_alerts["duration_minutes"].median()) if len(crit_alerts) > 0 else 0.0
-        crit_esc_rate = float((crit_alerts["escalated"].sum() / len(crit_alerts)) * 100.0) if len(crit_alerts) > 0 else 0.0
+        crit_median_dur = float(crit_alerts["duration_minutes"].median()) if len(crit_alerts) > 0 else None
+        crit_esc_rate = float((crit_alerts["escalated"].sum() / len(crit_alerts)) * 100.0) if len(crit_alerts) > 0 else None
 
         # High alert metrics
         high_alerts = ent_alerts[ent_alerts["severity"] == "High"]
@@ -75,7 +74,7 @@ def calculate_peer_benchmarks(db: Session) -> dict:
         root_cause_rate = float((ent_cases["root_cause_identified"].sum() / len(ent_cases)) * 100.0) if len(ent_cases) > 0 else 0.0
 
         # Telemetry mean
-        tel_coverage = float(ent_tel["coverage"].mean()) if len(ent_tel) > 0 else 100.0
+        tel_coverage = float(ent_tel["coverage"].mean()) if len(ent_tel) > 0 else None
 
         # Repeated alerts rate (assets with > 5 alerts of same category)
         asset_cat_counts = ent_alerts.groupby(["asset_id", "category"]).size()
@@ -88,15 +87,15 @@ def calculate_peer_benchmarks(db: Session) -> dict:
             "criticality": cse.criticality,
             "total_alerts": len(ent_alerts),
             "total_cases": len(ent_cases),
-            "crit_median_dur": round(crit_median_dur, 1),
+            "crit_median_dur": round(crit_median_dur, 1) if crit_median_dur is not None else None,
             "high_median_dur": round(high_median_dur, 1),
             "all_median_dur": round(all_median_dur, 1),
-            "crit_esc_rate": round(crit_esc_rate, 1),
+            "crit_esc_rate": round(crit_esc_rate, 1) if crit_esc_rate is not None else None,
             "high_esc_rate": round(high_esc_rate, 1),
             "avg_evidence": round(avg_evidence, 1),
             "remediation_rate": round(remediation_rate, 1),
             "root_cause_rate": round(root_cause_rate, 1),
-            "telemetry_coverage": round(tel_coverage, 1),
+            "telemetry_coverage": round(tel_coverage, 1) if tel_coverage is not None else None,
             "repeated_rate": repeated_rate
         }
 
@@ -120,13 +119,13 @@ def calculate_peer_benchmarks(db: Session) -> dict:
         
         # Percent deviations: ((Entity - Peer) / Peer) * 100
         p_crit = global_medians["crit_median_dur"]
-        m["crit_dur_deviation"] = round(((m["crit_median_dur"] - p_crit) / max(1.0, p_crit)) * 100.0, 1)
+        m["crit_dur_deviation"] = round(((m["crit_median_dur"] - p_crit) / max(1.0, p_crit)) * 100.0, 1) if m["crit_median_dur"] is not None else None
         
         p_esc = global_medians["crit_esc_rate"]
-        m["crit_esc_deviation"] = round(((m["crit_esc_rate"] - p_esc) / max(1.0, p_esc)) * 100.0, 1)
+        m["crit_esc_deviation"] = round(((m["crit_esc_rate"] - p_esc) / max(1.0, p_esc)) * 100.0, 1) if m["crit_esc_rate"] is not None else None
 
         p_tel = global_medians["telemetry_coverage"]
-        m["tel_deviation"] = round(((m["telemetry_coverage"] - p_tel) / max(1.0, p_tel)) * 100.0, 1)
+        m["tel_deviation"] = round(((m["telemetry_coverage"] - p_tel) / max(1.0, p_tel)) * 100.0, 1) if m["telemetry_coverage"] is not None else None
 
     return {
         "entity_metrics": entity_metrics,

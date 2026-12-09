@@ -59,7 +59,7 @@ export default function ValidationView() {
           <span>Empirical analytics validation against ground truth (SIH evaluation standard)</span>
         </h3>
         <p style={{ fontSize: '0.84rem', color: 'var(--paper-dim)', marginTop: '4px', lineHeight: 1.5 }}>
-          To demonstrate rigorous algorithmic reliability without black-box opacity, the SAT-SA supervisory engine is benchmarked against internal ground-truth controls. True positives, false positives, false negatives, precision, recall, and F1 score are computed dynamically from active database state.
+          These scores use problems planted by the demo dataset generator. They measure detection on that synthetic dataset and do not establish real-world accuracy. Metric-gaming and Isolation Forest findings lack ground-truth labels here.
         </p>
       </div>
 

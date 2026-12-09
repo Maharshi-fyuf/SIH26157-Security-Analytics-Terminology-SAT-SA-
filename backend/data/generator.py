@@ -1,7 +1,7 @@
 import random
 import datetime
 from sqlalchemy.orm import Session
-from ..database.models import CSE, Asset, Alert, Case, Escalation, Telemetry, GroundTruth, AuditLog
+from ..database.models import CSE, Asset, Alert, Case, Escalation, Telemetry, GroundTruth, AuditLog, Finding, RemediationAction
 
 SECTORS = [
     "Power & Energy",
@@ -58,11 +58,15 @@ GENUINE_NOTES_LIST = [
 ]
 
 def generate_synthetic_dataset(db: Session, target_alert_count: int = 16000) -> dict:
+    if target_alert_count < len(CSE_DEFINITIONS):
+        raise ValueError("Target alert count must allow at least one alert per entity")
     random.seed(42)
     start_date = datetime.datetime(2026, 6, 1, 0, 0, 0)
     reporting_period = "2026-Q3 (Jun-Aug 2026)"
 
     # Clear existing data
+    db.query(RemediationAction).delete()
+    db.query(Finding).delete()
     db.query(GroundTruth).delete()
     db.query(Telemetry).delete()
     db.query(Escalation).delete()
@@ -292,7 +296,7 @@ def generate_synthetic_dataset(db: Session, target_alert_count: int = 16000) -> 
     case_counter = 1
     escalation_counter = 1
 
-    for cse_def in CSE_DEFINITIONS:
+    for entity_index, cse_def in enumerate(CSE_DEFINITIONS):
         cid = cse_def["id"]
         profile = cse_def["profile"]
         assets = cse_assets_map[cid]
@@ -306,6 +310,13 @@ def generate_synthetic_dataset(db: Session, target_alert_count: int = 16000) -> 
             n_alerts = random.randint(1600, 2100)
         else:
             n_alerts = random.randint(1100, 1500)
+        if target_alert_count != 16000:
+            remaining_entities = len(CSE_DEFINITIONS) - entity_index - 1
+            available = target_alert_count - (alert_counter - 1)
+            n_alerts = available if remaining_entities == 0 else min(
+                max(1, round(n_alerts * target_alert_count / 17230)),
+                available - remaining_entities,
+            )
 
         # Star demo repeated alerts target asset
         star_repeat_asset = assets[3].asset_id if len(assets) > 3 else assets[0].asset_id

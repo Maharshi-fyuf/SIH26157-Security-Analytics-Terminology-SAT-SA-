@@ -26,15 +26,20 @@ def run_local_anomaly_detection(db: Session, benchmarks: dict) -> List[Dict[str,
     for cid in cids:
         m = entity_metrics[cid]
         feature_matrix.append([
-            m.get("crit_median_dur", 50.0),
-            m.get("crit_esc_rate", 80.0),
-            m.get("telemetry_coverage", 95.0),
+            m.get("crit_median_dur"),
+            m.get("crit_esc_rate"),
+            m.get("telemetry_coverage"),
             m.get("avg_evidence", 3.0),
             m.get("repeated_rate", 5.0),
             m.get("all_median_dur", 25.0)
         ])
 
-    X = np.array(feature_matrix)
+    X = np.array(feature_matrix, dtype=float)
+    if np.all(np.nanstd(X, axis=0) < 1e-9):
+        return []
+    medians = np.nanmedian(X, axis=0)
+    medians = np.nan_to_num(medians, nan=0.0)
+    X = np.where(np.isnan(X), medians, X)
     
     # Train local Isolation Forest (deterministic seed)
     clf = IsolationForest(contamination=0.25, random_state=42, n_estimators=50)
@@ -51,11 +56,11 @@ def run_local_anomaly_detection(db: Session, benchmarks: dict) -> List[Dict[str,
 
             # Explain which features contributed most to anomaly
             contributions = []
-            if m.get("crit_median_dur", 50) < 18:
+            if m.get("crit_median_dur") is not None and m["crit_median_dur"] < 18:
                 contributions.append("Abnormally low critical closure duration")
-            if m.get("crit_esc_rate", 80) < 40:
+            if m.get("crit_esc_rate") is not None and m["crit_esc_rate"] < 40:
                 contributions.append("Severely depressed critical escalation rate")
-            if m.get("telemetry_coverage", 95) < 70:
+            if m.get("telemetry_coverage") is not None and m["telemetry_coverage"] < 70:
                 contributions.append("Degraded telemetry coverage")
             if m.get("repeated_rate", 5) > 15:
                 contributions.append("Elevated repeat alert clustering")

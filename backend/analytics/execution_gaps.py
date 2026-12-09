@@ -1,5 +1,7 @@
 import json
+import math
 import pandas as pd
+from collections import Counter
 import numpy as np
 from typing import List, Dict, Any
 from sqlalchemy.orm import Session
@@ -166,15 +168,19 @@ def detect_execution_gaps(db: Session, benchmarks: dict) -> List[Dict[str, Any]]
             if len(notes_list) >= 20:
                 try:
                     vectorizer = TfidfVectorizer(max_features=200, stop_words="english")
-                    tfidf_matrix = vectorizer.fit_transform(notes_list)
+                    tfidf_notes = notes_list[::max(1, math.ceil(len(notes_list) / 300))]
+                    tfidf_matrix = vectorizer.fit_transform(tfidf_notes)
                     sim_matrix = cosine_similarity(tfidf_matrix)
                     
                     # Calculate upper triangle similarity
                     triu_indices = np.triu_indices_from(sim_matrix, k=1)
                     mean_sim = float(np.mean(sim_matrix[triu_indices]))
                     high_sim_pairs = float(np.sum(sim_matrix[triu_indices] > 0.85) / len(triu_indices[0]))
+                    short_notes = [note.casefold() for note in notes_list if len(note) < 180]
+                    short_counts = Counter(short_notes)
+                    copied_short_fraction = sum(count for count in short_counts.values() if count >= 5) / len(notes_list)
 
-                    if mean_sim > 0.45 or high_sim_pairs > 0.35:
+                    if mean_sim > 0.45 or high_sim_pairs > 0.35 or copied_short_fraction > 0.35:
                         # Extract unique sample templates
                         sample_notes = list(set(notes_list))[:3]
                         rem_plan = get_remediation_plan("repetitive_investigation_notes")
@@ -206,6 +212,12 @@ def detect_execution_gaps(db: Session, benchmarks: dict) -> List[Dict[str, Any]]
     # 5. Repeated Alerts Without Root-Cause Remediation
     all_alerts = db.query(Alert).all()
     if all_alerts:
+        asset_by_alert = {alert.alert_id: (alert.cse_id, alert.asset_id) for alert in all_alerts}
+        remediated_assets = {
+            asset_by_alert[case.alert_id]
+            for case in db.query(Case.alert_id, Case.remediation_recorded).filter(Case.remediation_recorded.is_(True))
+            if case.alert_id in asset_by_alert
+        }
         df_all = pd.DataFrame([{
             "alert_id": a.alert_id,
             "cse_id": a.cse_id,
@@ -227,12 +239,7 @@ def detect_execution_gaps(db: Session, benchmarks: dict) -> List[Dict[str, Any]]
             cnt = int(row["alert_count"])
 
             # Check if any remediation was recorded on cases for this asset
-            asset_cases = db.query(Case).join(Alert, Case.alert_id == Alert.alert_id).filter(
-                Alert.cse_id == cid, Alert.asset_id == aid
-            ).all()
-            remediations = [c.remediation_recorded for c in asset_cases if c.remediation_recorded]
-
-            if len(remediations) == 0:
+            if (cid, aid) not in remediated_assets:
                 matching_records = df_all[(df_all["cse_id"] == cid) & (df_all["asset_id"] == aid) & (df_all["category"] == cat)].head(15).replace({np.nan: None}).to_dict(orient="records")
                 rem_plan = get_remediation_plan("repeated_alerts_no_remediation")
 
@@ -264,9 +271,9 @@ def detect_execution_gaps(db: Session, benchmarks: dict) -> List[Dict[str, Any]]
     for cse_id, m in entity_metrics.items():
         # Composite score: fast closures + low escalation + high repetitive notes or weak investigations
         flags = 0
-        if m.get("crit_median_dur", 50) < 15.0:
+        if m.get("crit_median_dur") is not None and m["crit_median_dur"] < 15.0:
             flags += 1
-        if m.get("crit_esc_rate", 80) < 30.0:
+        if m.get("crit_esc_rate") is not None and m["crit_esc_rate"] < 30.0:
             flags += 1
         if m.get("avg_evidence", 4) < 1.2:
             flags += 1

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { API_ERROR_EVENT, setUIMode } from './api';
+import { API_ERROR_EVENT, MODE_EVENT, getUIMode, setUIMode } from './api';
 import Sidebar from './components/Sidebar';
 import TopBar from './components/TopBar';
 import DashboardView from './views/DashboardView';
@@ -22,11 +22,18 @@ export default function App() {
   const [selectedFindingId, setSelectedFindingId] = useState(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [apiError, setApiError] = useState(false);
+  const [uiMode, setMode] = useState(getUIMode);
 
   useEffect(() => {
     const handleError = () => setApiError(true);
     window.addEventListener(API_ERROR_EVENT, handleError);
     return () => window.removeEventListener(API_ERROR_EVENT, handleError);
+  }, []);
+
+  useEffect(() => {
+    const onMode = () => setMode(getUIMode());
+    window.addEventListener(MODE_EVENT, onMode);
+    return () => window.removeEventListener(MODE_EVENT, onMode);
   }, []);
 
   const handleDataRefresh = () => {
@@ -53,6 +60,11 @@ export default function App() {
 
       {/* Main Content Area */}
       <div className="main-content">
+        {uiMode === 'proof' && (
+          <div role="status" style={{ padding: '10px 20px', background: '#1e293b', color: '#f8fafc', borderBottom: '1px solid #334155' }}>
+            <strong>Proof Mode — Static Snapshot.</strong> Live analysis, data ingestion, and persistent supervisor actions are unavailable.
+          </div>
+        )}
         {apiError && (
           <div style={{ padding: '12px 20px', background: '#ffebee', color: '#c62828', display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #ef9a9a' }}>
             <span><strong>Connection Error:</strong> Could not reach the live backend API. The backend might be asleep or misconfigured.</span>

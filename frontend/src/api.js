@@ -36,6 +36,24 @@ function settle(value, ms = 250) {
   return new Promise(resolve => setTimeout(() => resolve(value), ms));
 }
 
+async function mutate(url, options) {
+  let token = sessionStorage.getItem('sat-sa-token');
+  if (!token) {
+    token = window.prompt('Enter your SAT-SA access token');
+    if (!token) throw new Error('An access token is required.');
+    sessionStorage.setItem('sat-sa-token', token);
+  }
+  const response = await fetch(url, {
+    ...options,
+    headers: { ...options.headers, Authorization: `Bearer ${token}` }
+  });
+  if (response.status === 401 || response.status === 403) {
+    sessionStorage.removeItem('sat-sa-token');
+    throw new Error('Access denied. Enter a valid token on your next attempt.');
+  }
+  return response;
+}
+
 export async function fetchDashboard() {
   if (isProofMode()) return settle(demo.getDashboard());
   try {
@@ -94,7 +112,7 @@ export async function updateFindingStatus(findingId, status, notes = "") {
     if (!ok) throw new Error(`Finding ${findingId} not found`);
     return settle({ status: "success", finding_id: findingId, new_status: status }, 180);
   }
-  const res = await fetch(`${API_BASE}/findings/${findingId}/status`, {
+  const res = await mutate(`${API_BASE}/findings/${findingId}/status`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ status, supervisor_notes: notes })
@@ -149,7 +167,7 @@ export async function createRemediation(data) {
     const actionId = demo.createRemediation(data);
     return settle({ status: "success", action_id: actionId }, 180);
   }
-  const res = await fetch(`${API_BASE}/remediations`, {
+  const res = await mutate(`${API_BASE}/remediations`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(data)
@@ -164,7 +182,7 @@ export async function updateRemediation(actionId, data) {
     if (newStatus === null) throw new Error(`Remediation ${actionId} not found`);
     return settle({ status: "success", action_id: actionId, new_status: newStatus }, 180);
   }
-  const res = await fetch(`${API_BASE}/remediations/${actionId}`, {
+  const res = await mutate(`${API_BASE}/remediations/${actionId}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(data)
@@ -186,7 +204,7 @@ export async function generateDemoData() {
     demo.logAudit('Supervisor', 'Demo Dataset Regenerated', 'Proof Mode dataset reset to its baseline snapshot.');
     return settle(demo.getGenerateResult(), 500);
   }
-  const res = await fetch(`${API_BASE}/demo/generate`, { method: "POST" });
+  const res = await mutate(`${API_BASE}/demo/generate`, { method: "POST" });
   if (!res.ok) throw new Error("Failed to generate demo dataset");
   return res.json();
 }
@@ -196,30 +214,25 @@ export async function runSupervisoryAnalysis() {
     demo.logAudit('Supervisor', 'Supervisory Analysis Run', 'Re-ran the (pre-computed) analysis pipeline in Proof Mode.');
     return settle(demo.getAnalysisResult(), 500);
   }
-  const res = await fetch(`${API_BASE}/analytics/run`, { method: "POST" });
+  const res = await mutate(`${API_BASE}/analytics/run`, { method: "POST" });
   if (!res.ok) throw new Error("Failed to run supervisory analysis");
   return res.json();
 }
 
 export async function uploadDataset(file) {
   if (isProofMode()) {
-    // Simulate a plausible, successful ingestion without touching the network.
-    const approxRows = Math.max(20, Math.round((file.size || 4000) / 140));
-    demo.logAudit('Supervisor (Uploader)', 'Dataset Uploaded', `Uploaded file '${file.name}' with ~${approxRows} records (Proof Mode simulated ingestion).`);
-    return settle({
-      status: "success",
-      filename: file.name,
-      rows_processed: approxRows,
-      entities_found: 1,
-      categories_found: 3
-    }, 500);
+    throw new Error('Data ingestion is unavailable in Proof Mode.');
   }
   const formData = new FormData();
   formData.append("file", file);
-  const res = await fetch(`${API_BASE}/upload`, {
+  const res = await mutate(`${API_BASE}/upload`, {
     method: "POST",
     body: formData
   });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.detail || 'Upload failed');
+  }
   return res.json();
 }
 

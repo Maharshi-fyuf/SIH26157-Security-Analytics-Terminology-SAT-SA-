@@ -9,6 +9,12 @@ def validate_alert_records(df: pd.DataFrame) -> Dict[str, Any]:
     missing_cols = [col for col in REQUIRED_ALERT_COLUMNS if col not in df.columns]
     if missing_cols:
         return {"valid": False, "error": f"Missing required columns: {', '.join(missing_cols)}"}
+    if df.empty:
+        return {"valid": False, "error": "The file contains no alert records"}
+    if df[REQUIRED_ALERT_COLUMNS].isnull().any().any():
+        return {"valid": False, "error": "Required alert fields cannot be empty"}
+    if df["alert_id"].duplicated().any():
+        return {"valid": False, "error": "Duplicate alert_id values in upload"}
     
     # Check nulls
     null_ids = df["alert_id"].isnull().sum()
