@@ -250,3 +250,9 @@ export function getExecutiveReportUrl() {
 export function getCSEReportUrl(cseId) {
   return `${API_BASE}/reports/cse/${cseId}`;
 }
+
+// Public demo entry links opt into the explicitly labelled static snapshot.
+// The Live/Proof Mode controls continue to work normally after page load.
+if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('mode') === 'proof') {
+  setUIMode('proof');
+}
