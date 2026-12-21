@@ -181,6 +181,18 @@ Includes a dynamic validation module benchmarking the supervisory engine against
    ```
    Open `http://localhost:5173` in your browser.
 
+### Verify alert import locally (synthetic data)
+
+From the repository root, after installing the Python requirements:
+
+```bash
+python -m scripts.demo_alert_import
+```
+
+The script starts the real FastAPI app on loopback, imports two synthetic alerts through `POST /api/upload`, and checks the dashboard counts and a missing alert category finding for `DEMO-NORTH`. It uses a temporary SQLite database and generated local-only credentials, not your configured database or tokens. No frontend build or external service is required.
+
+**Import scope:** CSV and JSON uploads currently accept alert records only. Required fields are `alert_id`, `cse_id`, `asset_id`, `timestamp`, `severity`, `category`, and `source`. Unknown entity and asset IDs get placeholder records; the upload does not import full asset inventories, case files, or telemetry feeds. Findings that depend on those data sources are illustrated by the separate synthetic dataset, not by an alert-only import.
+
 ### Standalone Single-Process Offline Mode
 You can run the entire system (backend + compiled React frontend) with a single command:
 ```bash
@@ -286,8 +298,8 @@ sat-sa/
 1. **Database:** Local operation uses SQLite. Hosted deployments require persistent storage through `DATABASE_URL`, such as PostgreSQL. Vercel startup requires this setting.
 2. **Mutating API credentials:** Configure distinct `SATSA_ADMIN_TOKEN` and `SATSA_SUPERVISOR_TOKEN` values through the deployment environment. The admin token permits demo database reset. Either token permits analysis, upload, finding review, and remediation changes. The frontend requests a token on the first live change and keeps it for the browser session.
 3. **Upload and CORS limits:** `SATSA_UPLOAD_MAX_BYTES` defaults to 25 MiB. `SATSA_CORS_ORIGINS` accepts a comma-separated list and defaults to the two local Vite origins.
-2. **Automated CSE Connector:** Current ingestion uses batch CSV/JSON upload. Future enhancements include cryptographically signed submission bundles via SFTP or air-gapped diode.
-3. **Federated Threat Intelligence:** Integrating local STIX/TAXII indicator feeds without external internet connectivity.
+4. **Submission ingest:** Batch CSV/JSON uploads currently import alerts only. Direct case, asset-inventory and telemetry imports, and automated CSE connectors, are not implemented.
+5. **Federated Threat Intelligence:** Integrating local STIX/TAXII indicator feeds without external internet connectivity.
 
 ---
 
