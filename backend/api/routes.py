@@ -529,7 +529,10 @@ async def api_upload_data(file: UploadFile = File(...), db: Session = Depends(ge
         raise HTTPException(status_code=400, detail="Only CSV and JSON files are supported")
     try:
         if filename.endswith(".csv"):
-            df = pd.read_csv(io.BytesIO(contents))
+            df = pd.read_csv(
+                io.BytesIO(contents),
+                dtype={"alert_id": str, "cse_id": str, "asset_id": str},
+            )
         else:
             df = pd.read_json(io.BytesIO(contents))
     except (ValueError, UnicodeError, pd.errors.ParserError, pd.errors.EmptyDataError):
