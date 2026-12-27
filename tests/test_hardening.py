@@ -9,7 +9,7 @@ from sqlalchemy.pool import StaticPool
 
 from backend.main import app
 from backend.database.database import Base, get_db
-from backend.database.models import Alert, CSE, Finding
+from backend.database.models import Alert, CSE, Finding, GroundTruth
 from backend.analytics.pipeline import run_full_supervisory_analysis
 
 
@@ -55,6 +55,71 @@ class HardeningTests(unittest.TestCase):
         self.db.refresh(finding)
         self.assertEqual(finding.review_status, "Confirmed")
         self.assertEqual(finding.supervisor_notes, "Reviewed by supervisor")
+
+    def seed_validation_findings(self):
+        self.db.add(CSE(cse_id="SYNTH-1", cse_name="Synthetic entity", sector="Power",
+                        criticality="Level 1", reporting_period="Q3"))
+        self.db.commit()
+        for finding_id, category, active in (
+            ("active-1", "telemetry_gap", True),
+            ("active-duplicate", "telemetry_gap", True),
+            ("inactive-1", "retired_category", False),
+        ):
+            self.db.add(Finding(
+                finding_id=finding_id, cse_id="SYNTH-1", finding_type="Negative Space",
+                rule_category=category, active=active, severity="High",
+                title="Synthetic finding", description="Fixture only",
+                evidence_json="[]", metrics_json="{}", recommended_actions_json="[]",
+            ))
+        self.db.commit()
+
+    def validation_response(self):
+        response = self.client.get("/api/validation")
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    def test_validation_discloses_predictions_when_no_labels_exist(self):
+        self.seed_validation_findings()
+        result = self.validation_response()
+        self.assertIsNone(result["overall"])
+        self.assertEqual(result["evaluations"], [])
+        self.assertIn("No ground truth", result["note"])
+        self.assertEqual(result["evaluation_scope"], {
+            "labeled_pair_count": 0,
+            "predicted_pair_count": 1,
+            "evaluated_predicted_pair_count": 0,
+            "unlabeled_predicted_pair_count": 1,
+            "prediction_label_coverage": 0.0,
+        })
+
+    def test_validation_coverage_changes_after_adding_a_label(self):
+        result = self.validation_response()
+        self.assertIsNone(result["overall"])
+        self.assertEqual(result["evaluation_scope"], {
+            "labeled_pair_count": 0,
+            "predicted_pair_count": 0,
+            "evaluated_predicted_pair_count": 0,
+            "unlabeled_predicted_pair_count": 0,
+            "prediction_label_coverage": None,
+        })
+
+        self.seed_validation_findings()
+        self.db.add(GroundTruth(
+            ground_truth_id="label-1", cse_id="SYNTH-1", finding_type="Negative Space",
+            rule_category="telemetry_gap", title="Synthetic label", expected_flag=True,
+            rationale="Fixture only",
+        ))
+        self.db.commit()
+        result = self.validation_response()
+        self.assertEqual(result["overall"]["true_positives"], 1)
+        self.assertEqual(result["overall"]["false_positives"], 0)
+        self.assertEqual(result["evaluation_scope"], {
+            "labeled_pair_count": 1,
+            "predicted_pair_count": 1,
+            "evaluated_predicted_pair_count": 1,
+            "unlabeled_predicted_pair_count": 0,
+            "prediction_label_coverage": 1.0,
+        })
 
     def test_report_escapes_entity_name(self):
         self.db.add(CSE(cse_id="C1", cse_name="<script>alert(1)</script>", sector="Power", criticality="Level 1", reporting_period="Q3"))

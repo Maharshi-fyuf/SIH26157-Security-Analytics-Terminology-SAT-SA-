@@ -11,18 +11,29 @@ def compute_validation_metrics(db: Session) -> Dict[str, Any]:
     ground_truths = db.query(GroundTruth).all()
     findings = db.query(Finding).all()
 
+    finding_keys = {(f.cse_id, f.rule_category) for f in findings if f.active}
+    labeled_keys = {(gt.cse_id, gt.rule_category) for gt in ground_truths}
+    labeled_prediction_keys = finding_keys & labeled_keys
+    unlabeled_prediction_keys = finding_keys - labeled_keys
+    evaluation_scope = {
+        "labeled_pair_count": len(labeled_keys),
+        "predicted_pair_count": len(finding_keys),
+        "evaluated_predicted_pair_count": len(labeled_prediction_keys),
+        "unlabeled_predicted_pair_count": len(unlabeled_prediction_keys),
+        "prediction_label_coverage": (
+            round(len(labeled_prediction_keys) / len(finding_keys), 4)
+            if finding_keys else None
+        ),
+    }
+
     if not ground_truths:
         return {
+            "evaluation_scope": evaluation_scope,
             "overall": None,
             "by_category": {},
             "evaluations": [],
             "note": "No ground truth is available. Accuracy is not applicable."
         }
-
-    finding_keys = {(f.cse_id, f.rule_category) for f in findings if f.active}
-    labeled_keys = {(gt.cse_id, gt.rule_category) for gt in ground_truths}
-    labeled_prediction_keys = finding_keys & labeled_keys
-    unlabeled_prediction_keys = finding_keys - labeled_keys
 
     evaluations = []
     tp = 0
@@ -104,16 +115,7 @@ def compute_validation_metrics(db: Session) -> Dict[str, Any]:
     clarification_count = db.query(Finding).filter(Finding.review_status == "Requires CSE Clarification").count()
 
     return {
-        "evaluation_scope": {
-            "labeled_pair_count": len(labeled_keys),
-            "predicted_pair_count": len(finding_keys),
-            "evaluated_predicted_pair_count": len(labeled_prediction_keys),
-            "unlabeled_predicted_pair_count": len(unlabeled_prediction_keys),
-            "prediction_label_coverage": (
-                round(len(labeled_prediction_keys) / len(finding_keys), 4)
-                if finding_keys else None
-            ),
-        },
+        "evaluation_scope": evaluation_scope,
         "overall": {
             "precision": precision,
             "recall": recall,
